@@ -2,7 +2,7 @@
 title: Reference
 ---
 
-The kernel adds these globals to the JavaScript environment of QuickJS.
+The kernel adds these globals to the JavaScript environment of QuickJS. Most of them come from the runtime it shares with the [JupyterLite JavaScript kernel](https://github.com/jupyterlite/javascript-kernel).
 
 ## Display
 
@@ -54,9 +54,10 @@ The widgets are available in `Jupyter.widgets`:
 | Booleans | `Checkbox`, `ToggleButton`, `Valid` |
 | Selection | `Dropdown`, `RadioButtons`, `Select`, `SelectMultiple`, `ToggleButtons`, `SelectionSlider`, `SelectionRangeSlider` |
 | Strings | `Text`, `Textarea`, `Password`, `Combobox`, `Label`, `HTML`, `HTMLMath` |
-| Others | `Button`, `ColorPicker`, `Image`, `Output` |
+| Dates and lists | `DatePicker`, `TimePicker`, `DatetimePicker`, `NaiveDatetimePicker`, `TagsInput`, `ColorsInput`, `FloatsInput`, `IntsInput` |
+| Others | `Button`, `ColorPicker`, `FileUpload`, `Image`, `Video`, `Audio`, `Output` |
 | Containers | `Box`, `HBox`, `VBox`, `GridBox`, `Accordion`, `Tab`, `Stack` |
-| Links | `Link`, `DirectionalLink`, `jslink`, `jsdlink` |
+| Links | `Link`, `DirectionalLink`, `link`, `dlink`, `jslink`, `jsdlink` |
 | Layout and style | `Layout`, and the style models like `SliderStyle` or `ButtonStyle` |
 
 A widget is created with its state, `new IntSlider({ value: 5, max: 10 })`, and displayed when it is the result of a cell or with `display(widget)`. Its properties can be read and assigned directly (`slider.value = 7`). The `layout` and `style` can be given as plain objects.
@@ -71,27 +72,27 @@ A widget is created with its state, `new IntSlider({ value: 5, max: 10 })`, and 
 | `widget.close()` | Closes the widget. |
 | `button.onClick(callback)` | Calls a function when a `Button` is clicked. |
 | `output.capture(callback, { clearOutput? })` | Returns a function showing the outputs of `callback` in an `Output` widget. |
-| `output.clear()`, `output.appendStdout(text)`, `output.appendDisplayData(bundle)` | Changes the outputs of an `Output` widget. |
+| `output.clearOutput()`, `output.appendStdout(text)`, `output.appendStderr(text)`, `output.appendDisplayData(bundle)` | Changes the outputs of an `Output` widget. |
 
 The selection widgets take their `options` as a list of labels, and their `value` is the selected label.
 
 ## Comms
 
-`Jupyter.Comm` is the low level communication channel with the frontend, used by the widgets:
+`Jupyter.comm` opens the low level communication channels with the frontend, used by the widgets:
 
 ```javascript
 // A comm opened by the kernel
-const comm = new Jupyter.Comm('my-target', { some: 'data' });
+const comm = Jupyter.comm.open('my-target', { some: 'data' });
 comm.onMsg = (data, buffers) => console.log(data);
 comm.send({ hello: 'frontend' });
 comm.close();
 
 // Comms opened by the frontend
-Jupyter.Comm.registerTarget('my-target', (comm, { data, buffers }) => {
+Jupyter.comm.registerTarget('my-target', (comm, data, buffers) => {
   comm.onMsg = data => comm.send({ echo: data });
 });
 ```
 
 ## QuickJS modules
 
-The `std` and `os` modules of QuickJS can be imported as `std` and `os` (or `qjs:std` and `qjs:os`), see the [QuickJS documentation](https://bellard.org/quickjs/quickjs.html#Standard-library). The timers of the `os` module do not run in the notebooks: use `setTimeout` instead.
+The `std` and `os` modules of QuickJS can be imported as `std` and `os`, see the [QuickJS documentation](https://bellard.org/quickjs/quickjs.html#Standard-library). The timers of the `os` module do not run in the notebooks: use `setTimeout` instead.

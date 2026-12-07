@@ -37,9 +37,10 @@ namespace xquickjs
         // inspection requests, which must not block the kernel.
         constexpr std::chrono::milliseconds request_timeout(2000);
 
-        // Maximum number of promise jobs run after an interruption, to let
-        // the error handlers run without being stuck in an endless chain.
-        constexpr std::size_t max_jobs_after_interrupt = 10000;
+        // Maximum number of promise jobs run after the event loop stopped,
+        // to let the error handlers run without being stuck in an endless
+        // chain.
+        constexpr std::size_t max_jobs_after_stop = 10000;
 
         // The interpreter of the kernel, once it is configured
         interpreter* p_current_interpreter = nullptr;
@@ -165,9 +166,10 @@ namespace xquickjs
         {
             return guarded(ctx, [&]()
             {
+                // The runtime throws the error of the frontends without input
                 if (!get_kernel_interpreter(ctx).allow_stdin())
                 {
-                    return JS_ThrowTypeError(ctx, "this frontend does not support input requests");
+                    return JS_UNDEFINED;
                 }
                 std::string value = xeus::blocking_input_request(to_string(ctx, argv[0]),
                                                                  JS_ToBool(ctx, argv[1]));
@@ -175,17 +177,15 @@ namespace xquickjs
             });
         }
 
-        // Evaluates a cell as global code. Returns a promise which resolves
-        // to an object holding the completion value of the code, so that
-        // top-level await is supported.
-        JSValue js_eval_script(JSContext* ctx, JSValueConst, int, JSValueConst* argv)
+        // Evaluates the function of a cell as global code, under the name of
+        // the cell, which QuickJS shows in the stack traces.
+        JSValue js_compile(JSContext* ctx, JSValueConst, int, JSValueConst* argv)
         {
             return guarded(ctx, [&]()
             {
                 std::string code = to_string(ctx, argv[0]);
                 std::string filename = to_string(ctx, argv[1]);
-                return JS_Eval(ctx, code.c_str(), code.size(), filename.c_str(),
-                               JS_EVAL_TYPE_GLOBAL | JS_EVAL_FLAG_ASYNC);
+                return JS_Eval(ctx, code.c_str(), code.size(), filename.c_str(), JS_EVAL_TYPE_GLOBAL);
             });
         }
 
@@ -377,6 +377,17 @@ namespace xquickjs
             });
         }
 
+        // Publishes the next outputs with another parent, like the cell
+        // which registered the callback sending them
+        JSValue js_set_parent_header(JSContext* ctx, JSValueConst, int, JSValueConst* argv)
+        {
+            return guarded(ctx, [&]()
+            {
+                get_kernel_interpreter(ctx).set_parent_header(to_json(ctx, argv[0]));
+                return JS_UNDEFINED;
+            });
+        }
+
         void add_function(JSContext* ctx, JSValue object, const char* name, JSCFunction* func, int length)
         {
             JS_SetPropertyStr(ctx, object, name, JS_NewCFunction(ctx, func, name, length));
@@ -392,7 +403,7 @@ namespace xquickjs
             add_function(ctx, native, "updateDisplayData", js_update_display_data, 3);
             add_function(ctx, native, "clearOutput", js_clear_output, 1);
             add_function(ctx, native, "inputRequest", js_input_request, 2);
-            add_function(ctx, native, "evalScript", js_eval_script, 2);
+            add_function(ctx, native, "compile", js_compile, 2);
             add_function(ctx, native, "promiseState", js_promise_state, 1);
             add_function(ctx, native, "now", js_now, 0);
             add_function(ctx, native, "readFile", js_read_file, 1);
@@ -401,6 +412,7 @@ namespace xquickjs
             add_function(ctx, native, "commClose", js_comm_close, 4);
             add_function(ctx, native, "commRegisterTarget", js_comm_register_target, 1);
             add_function(ctx, native, "parentHeader", js_parent_header, 0);
+            add_function(ctx, native, "setParentHeader", js_set_parent_header, 1);
             JS_SetPropertyStr(ctx, native, "version", new_string(ctx, XEUS_QUICKJS_VERSION));
             JS_SetPropertyStr(ctx, native, "quickjsVersion", new_string(ctx, XEUS_QUICKJS_QUICKJS_VERSION));
             return native;
@@ -493,24 +505,22 @@ namespace xquickjs
         js_init_module_os(p_context, "os");
         js_std_add_helpers(p_context, 0, nullptr);
 
-        // The parser used to rewrite cells, so that they can be re-executed.
-        const std::string acorn_source =
+        // The runtime shared with the JupyterLite JavaScript kernel, which
+        // runs the cells: its bundle is a CommonJS module.
+        const std::string shared_source =
             "(function () {\n"
             "const module = { exports: {} };\n"
             "const exports = module.exports;\n"
-            + std::string(reinterpret_cast<const char*>(embedded::acorn_js), embedded::acorn_js_size) +
+            + std::string(reinterpret_cast<const char*>(embedded::shared_runtime_js), embedded::shared_runtime_js_size) +
             "\nreturn module.exports;\n"
             "})()";
-        JSValue acorn = eval_internal(acorn_source.c_str(), acorn_source.size(), "xeus-quickjs:acorn");
-        JSValue widgets = eval_internal(reinterpret_cast<const char*>(embedded::widgets_js),
-                                        embedded::widgets_js_size,
-                                        "xeus-quickjs:widgets");
+        JSValue shared = eval_internal(shared_source.c_str(), shared_source.size(), "xeus-quickjs:shared-runtime");
         JSValue factory = eval_internal(reinterpret_cast<const char*>(embedded::runtime_js),
                                         embedded::runtime_js_size,
                                         "xeus-quickjs:runtime");
 
-        JSValue args[3] = { make_native_object(p_context), acorn, widgets };
-        m_kernel = JS_Call(p_context, factory, JS_UNDEFINED, 3, args);
+        JSValue args[2] = { make_native_object(p_context), shared };
+        m_kernel = JS_Call(p_context, factory, JS_UNDEFINED, 2, args);
         for (JSValue& arg : args)
         {
             JS_FreeValue(p_context, arg);
@@ -584,20 +594,40 @@ namespace xquickjs
                                            xeus::execute_request_config config,
                                            nl::json user_expressions)
     {
-        m_interrupt_requested = false;
-        m_interrupt_observed = false;
         m_allow_stdin = config.allow_stdin;
         release_closed_comms();
 
-        JSValue args[3] = {
+        JSValue args[5] = {
             new_string(p_context, code),
             JS_NewInt32(p_context, execution_counter),
-            JS_NewBool(p_context, config.silent)
+            JS_NewBool(p_context, config.silent),
+            JS_NewBool(p_context, config.store_history),
+            new_string(p_context, user_expressions.is_object() ? user_expressions.dump() : "{}")
         };
-        JSValue res = call_kernel("execute", 3, args);
-        for (JSValue& arg : args)
+        nl::json reply = handle_request("execute", 5, args);
+
+        if (reply.is_object() && reply.value("status", "") == "error")
         {
-            JS_FreeValue(p_context, arg);
+            cb(xeus::create_error_reply(reply.value("ename", ""),
+                                        reply.value("evalue", ""),
+                                        reply.value("traceback", nl::json::array())));
+        }
+        else
+        {
+            cb(xeus::create_successful_reply(nl::json::array(),
+                                             reply.value("user_expressions", nl::json::object())));
+        }
+    }
+
+    nl::json interpreter::handle_request(const char* method, int argc, JSValue* argv)
+    {
+        m_interrupt_requested = false;
+        m_interrupt_observed = false;
+
+        JSValue res = call_kernel(method, argc, argv);
+        for (int i = 0; i < argc; ++i)
+        {
+            JS_FreeValue(p_context, argv[i]);
         }
         if (JS_IsException(res))
         {
@@ -605,26 +635,27 @@ namespace xquickjs
         }
         JS_FreeValue(p_context, res);
 
+        // Run the timers and the promises of the code
         run_event_loop();
 
         bool interrupted = is_interrupted();
         m_interrupt_requested = false;
         m_interrupt_observed = false;
 
-        JSValue finish_args[1] = { JS_NewBool(p_context, interrupted) };
-        nl::json summary = call_kernel_json("finish", 1, finish_args);
+        JSValue interrupted_arg[1] = { JS_NewBool(p_context, interrupted) };
+        res = call_kernel("stop", 1, interrupted_arg);
+        if (JS_IsException(res))
+        {
+            report_pending_exception();
+        }
+        JS_FreeValue(p_context, res);
+        // Let a cell stopped while it waits fail with its error
+        run_pending_jobs(max_jobs_after_stop);
+        report_unhandled_rejections();
+        m_interrupt_requested = false;
+        m_interrupt_observed = false;
 
-        if (summary.is_object() && summary.value("status", "") == "error")
-        {
-            cb(xeus::create_error_reply(summary.value("ename", ""),
-                                        summary.value("evalue", ""),
-                                        summary.value("traceback", nl::json::array())));
-        }
-        else
-        {
-            cb(xeus::create_successful_reply(nl::json::array(),
-                                             evaluate_user_expressions(user_expressions)));
-        }
+        return call_kernel_json("finish", 1, interrupted_arg);
     }
 
     nl::json interpreter::complete_request_impl(const std::string& code, int cursor_pos)
@@ -718,6 +749,11 @@ namespace xquickjs
         m_request_context = std::move(context);
     }
 
+    void interpreter::set_parent_header(nl::json header)
+    {
+        m_request_context = xeus::xrequest_context(std::move(header), m_request_context.id());
+    }
+
     const xeus::xrequest_context& interpreter::get_request_context() const noexcept
     {
         return m_request_context;
@@ -778,29 +814,14 @@ namespace xquickjs
                 add_comm(std::make_unique<xeus::xcomm>(std::move(comm)));
                 set_request_context(xeus::xrequest_context(request.header(), request.identities()));
 
-                m_interrupt_requested = false;
-                m_interrupt_observed = false;
                 const nl::json& content = request.content();
-                JSValue args[5] = {
+                JSValue args[4] = {
                     new_string(p_context, target_name),
                     new_string(p_context, comm_id),
                     new_string(p_context, content.value("data", nl::json::object()).dump()),
-                    new_string(p_context, request.metadata().dump()),
                     from_buffers(p_context, request.buffers())
                 };
-                JSValue res = call_kernel("commOpened", 5, args);
-                for (JSValue& arg : args)
-                {
-                    JS_FreeValue(p_context, arg);
-                }
-                if (JS_IsException(res))
-                {
-                    report_pending_exception();
-                }
-                JS_FreeValue(p_context, res);
-                run_event_loop();
-                JSValue finish_args[1] = { JS_NewBool(p_context, is_interrupted()) };
-                JS_FreeValue(p_context, call_kernel("finish", 1, finish_args));
+                handle_request("commOpened", 4, args);
             });
     }
 
@@ -821,34 +842,14 @@ namespace xquickjs
     void interpreter::handle_comm_message(const std::string& comm_id, const xeus::xmessage& message, bool close)
     {
         set_request_context(xeus::xrequest_context(message.header(), message.identities()));
-        m_interrupt_requested = false;
-        m_interrupt_observed = false;
-
         const nl::json& content = message.content();
-        JSValue args[5] = {
+        JSValue args[4] = {
             new_string(p_context, comm_id),
             new_string(p_context, content.value("data", nl::json::object()).dump()),
-            new_string(p_context, message.metadata().dump()),
             from_buffers(p_context, message.buffers()),
             JS_NewBool(p_context, close)
         };
-        JSValue res = call_kernel("commMessage", 5, args);
-        for (JSValue& arg : args)
-        {
-            JS_FreeValue(p_context, arg);
-        }
-        if (JS_IsException(res))
-        {
-            report_pending_exception();
-        }
-        JS_FreeValue(p_context, res);
-
-        // Run the timers and promises of the handlers, like for a cell
-        run_event_loop();
-        JSValue finish_args[1] = { JS_NewBool(p_context, is_interrupted()) };
-        JS_FreeValue(p_context, call_kernel("finish", 1, finish_args));
-        m_interrupt_requested = false;
-        m_interrupt_observed = false;
+        handle_request("commMessage", 4, args);
 
         if (close)
         {
@@ -921,26 +922,6 @@ namespace xquickjs
         return json;
     }
 
-    nl::json interpreter::evaluate_user_expressions(const nl::json& user_expressions)
-    {
-        nl::json results = nl::json::object();
-        if (!user_expressions.is_object())
-        {
-            return results;
-        }
-        for (auto it = user_expressions.begin(); it != user_expressions.end(); ++it)
-        {
-            if (!it.value().is_string())
-            {
-                continue;
-            }
-            JSValue args[1] = { new_string(p_context, it.value().get<std::string>()) };
-            results[it.key()] = call_kernel_json("evaluateExpression", 1, args);
-            JS_FreeValue(p_context, args[0]);
-        }
-        return results;
-    }
-
     void interpreter::run_event_loop()
     {
         while (true)
@@ -986,7 +967,7 @@ namespace xquickjs
         if (is_interrupted())
         {
             // Let the rejection handlers report the interruption
-            run_pending_jobs(max_jobs_after_interrupt);
+            run_pending_jobs(max_jobs_after_stop);
             report_unhandled_rejections();
         }
     }

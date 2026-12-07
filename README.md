@@ -12,6 +12,10 @@ QuickJS supports the latest ECMAScript features, like modules, async generators,
 kernel is a single native executable, with no dependency on Node.js or a web browser. It also runs in the browser with
 JupyterLite, compiled to WebAssembly.
 
+The cells run with the runtime of the [JupyterLite JavaScript kernel](https://github.com/jupyterlite/javascript-kernel),
+[`@jupyterlite/javascript-kernel-runtime`](https://github.com/jupyterlite/javascript-kernel/tree/main/packages/javascript-kernel-runtime):
+the two kernels have the same `console`, `display`, widgets, tracebacks, completion and inspection.
+
 https://github.com/user-attachments/assets/1baf37bb-121d-4731-875b-766d18476421
 
 ## Features
@@ -19,7 +23,7 @@ https://github.com/user-attachments/assets/1baf37bb-121d-4731-875b-766d18476421
 - Code execution, with the values displayed like in the Node.js REPL, cells which can be executed again, and
   top-level `await`
 - `console.log` and the other `console` methods, including `console.table`
-- Errors with the line of code which raised them
+- Errors with the line of code which raised them, and hints for the common mistakes
 - Promises, timers and async generators
 - Rich display of HTML, Markdown, LaTeX, SVG, images and JSON, and objects with their own representation
 - Code completion and inspection, with the JSDoc comments and links to MDN
@@ -126,5 +130,8 @@ We use a shared copyright model that enables all contributors to maintain the co
 
 This software is licensed under the BSD-3-Clause license. See the [LICENSE](./LICENSE) file for details.
 
-The parser of the cells, [acorn](https://github.com/acornjs/acorn), is distributed under the MIT license, see
-[thirdparty/acorn/LICENSE](thirdparty/acorn/LICENSE).
+The runtime of the cells, [`@jupyterlite/javascript-kernel-runtime`](https://github.com/jupyterlite/javascript-kernel),
+is distributed under the BSD-3-Clause license, see
+[thirdparty/javascript-kernel-runtime/LICENSE](thirdparty/javascript-kernel-runtime/LICENSE). Its bundle includes
+libraries under the MIT license, see
+[thirdparty/javascript-kernel-runtime/THIRD_PARTY_LICENSES.txt](thirdparty/javascript-kernel-runtime/THIRD_PARTY_LICENSES.txt).

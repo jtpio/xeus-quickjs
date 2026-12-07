@@ -6,7 +6,7 @@ Start JupyterLab, and create a notebook or a console with the **JavaScript (xqui
 
 ## Code execution
 
-The value of the last expression of a cell is displayed, formatted like in the Node.js REPL. End the cell with a semicolon to hide it. The last value is also stored in `_`.
+The value of the last expression of a cell is displayed, formatted like in the Node.js REPL. The arrays and the plain objects are also shown as a tree, which JupyterLab can expand and search. A promise is awaited, and its value displayed. End the cell with a semicolon to hide the value. The last value is also stored in `_`, and the last error in `_error`.
 
 ```javascript
 const person = { name: 'Ada', languages: ['English', 'French'], works: new Map([['Notes', 1843]]) };
@@ -16,7 +16,7 @@ person
 The variables, functions and classes are shared between the cells. A cell can be executed again: its `let`, `const` and `class` declarations replace the previous ones, instead of raising a `SyntaxError`.
 
 :::{note} How cells are executed
-The kernel parses the cells with [acorn](https://github.com/acornjs/acorn) and turns their top-level `let`, `const` and `class` declarations into `var` declarations, and their `import` statements into dynamic imports. The cells are then evaluated as global scripts with top-level await by QuickJS. The line numbers of the cells are kept, for the tracebacks.
+The cells run with the runtime of the [JupyterLite JavaScript kernel](https://github.com/jupyterlite/javascript-kernel), so the two kernels behave the same. It parses the cells with [acorn](https://github.com/acornjs/acorn), turns their top-level declarations into properties of the global object, and their `import` statements into dynamic imports. Each cell then runs as an async function, for top-level await. The positions in the cells are kept, for the tracebacks.
 :::
 
 ## Console and output streams
@@ -34,7 +34,9 @@ console.table([
 
 ## Errors
 
-An error shows the line of code which raised it, and the stack of the calls, with the cells named `In[<execution count>]`. Errors in timers and unhandled promise rejections are reported in the cell which created them, and stop its timers like an uncaught error stops a script.
+An error shows the line of code which raised it, and the stack of the calls, with the cells named `In[<execution count>]`, also for the functions defined in an earlier cell. Some errors end with a hint, like `Did you mean: console?` for a name close to an existing one.
+
+Errors in timers and unhandled promise rejections are printed on the standard error of the cell, with `Uncaught` in front of their name, like in the console of a browser. They do not stop the cell or its other timers.
 
 ## Asynchronous code
 
@@ -130,7 +132,9 @@ The relative paths start from the directory of the notebook. In JupyterLite, the
 
 ## Widgets
 
-The [Jupyter widgets](https://ipywidgets.readthedocs.io) are available in `Jupyter.widgets`, with an API close to the one of ipywidgets and the same as the JupyterLite JavaScript kernel. The frontend needs `jupyterlab_widgets`, like for ipywidgets.
+The [Jupyter widgets](https://ipywidgets.readthedocs.io) are available in `Jupyter.widgets`, with an API close to the one of ipywidgets. They are the widgets of the JupyterLite JavaScript kernel. The frontend needs `jupyterlab_widgets`, like for ipywidgets.
+
+The outputs of a widget callback, like an observer or the click handler of a button, are shown in the cell which registered the callback.
 
 ```javascript
 const { IntSlider, HTML, HBox } = Jupyter.widgets;

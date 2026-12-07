@@ -36,9 +36,9 @@ test.describe('xeus-quickjs in JupyterLite', () => {
 
     const next = await runCell(
       page,
-      'await new Promise(resolve => setTimeout(resolve, 200));\n[1, 2, 3].map(x => x ** 2)'
+      'await new Promise(resolve => setTimeout(resolve, 200));\n[1, 2, 3].map(x => x ** 2).join(" ")'
     );
-    await expect(result(next)).toHaveText('[ 1, 4, 9 ]');
+    await expect(result(next)).toHaveText("'1 4 9'");
   });
 
   test('should show rich outputs and errors', async ({ page }) => {
@@ -107,9 +107,10 @@ test.describe('xeus-quickjs in JupyterLite', () => {
       /\[\d+\]:/,
       { timeout: 60000 }
     );
-    await expect(result(cells.first())).toHaveText("[ '/drive', 0 ]");
+    // The arrays are shown as JSON trees
+    await expect(result(cells.first())).toContainText('"/drive"');
     await expect(notebook.locator('.jp-RenderedSVG')).toBeVisible();
-    await expect(result(cells.last())).toHaveText('[ null, false ]');
+    await expect(result(cells.last())).toContainText('null');
     await expect(
       notebook.locator('[data-mime-type="application/vnd.jupyter.stderr"]')
     ).toHaveCount(0);

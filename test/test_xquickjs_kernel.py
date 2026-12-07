@@ -156,7 +156,7 @@ class XQuickJSTests(jupyter_kernel_test.KernelTests):
             "Object.create(null)": "[Object: null prototype] {}",
             "const o = { name: 'o' }; o.self = o; o": "{ name: 'o', self: [Circular] }",
             "({ a: { b: { c: { d: 1 } } } })": "{ a: { b: { c: [Object] } } }",
-            "Promise.resolve(42)": "Promise { 42 }",
+            "[Promise.resolve(42)]": "[ Promise { 42 } ]",
             "new Date(0)": "1970-01-01T00:00:00.000Z",
             "/ab+c/gi": "/ab+c/gi",
         }
@@ -261,15 +261,32 @@ class XQuickJSTests(jupyter_kernel_test.KernelTests):
         self.assertEqual(error["ename"], "Uncaught")
         self.assertEqual(error["evalue"], "{ code: 42 }")
 
+    def test_error_in_earlier_cell(self):
+        self.execute("function thrower() { throw new Error('from an earlier cell') }")
+        error = self.error("\nthrower()")
+        traceback = [strip_ansi(line) for line in error["traceback"]]
+        self.assertRegex(traceback[0], r"^In\[\d+\]:1$")
+        self.assertEqual(traceback[1], "function thrower() { throw new Error('from an earlier cell') }")
+        self.assertRegex(traceback[-1], r"^    at <anonymous> \(In\[\d+\]:2:\d+\)$")
+
+    def test_error_hint(self):
+        error = self.error("consol.log(1)")
+        self.assertEqual(error["ename"], "ReferenceError")
+        self.assertEqual(strip_ansi(error["traceback"][-1]), "Did you mean: console?")
+
     def test_error_in_timer(self):
-        error = self.error("setTimeout(() => { throw new RangeError('later') }, 10)")
-        self.assertEqual(error["ename"], "RangeError")
-        self.assertIn("Uncaught RangeError: later", [strip_ansi(line) for line in error["traceback"]])
+        # Like in a browser, the error is printed and the cell is done
+        reply, output_msgs = self.execute("setTimeout(() => { throw new RangeError('later') }, 10)")
+        self.assertEqual(reply["content"]["status"], "ok")
+        lines = strip_ansi(self.streams(output_msgs, "stderr")).splitlines()
+        self.assertIn("Uncaught RangeError: later", lines)
+        self.assertRegex(lines[-1], r"^    at <anonymous> \(In\[\d+\]:1:\d+\)$")
 
     def test_unhandled_rejection(self):
-        error = self.error("Promise.reject(new Error('rejected')); 1")
-        self.assertEqual(error["evalue"], "rejected")
-        self.assertIn("Uncaught (in promise) Error: rejected", [strip_ansi(line) for line in error["traceback"]])
+        reply, output_msgs = self.execute("Promise.reject(new Error('rejected')); 1")
+        self.assertEqual(reply["content"]["status"], "ok")
+        lines = strip_ansi(self.streams(output_msgs, "stderr")).splitlines()
+        self.assertIn("Uncaught (in promise) Error: rejected", lines)
 
     def test_unsettled_top_level_await(self):
         error = self.error("await new Promise(() => {})")
@@ -365,17 +382,20 @@ class XQuickJSTests(jupyter_kernel_test.KernelTests):
 
     # Widgets
 
-    def send_comm_msg(self, comm_id, data):
+    def send_comm_msg(self, comm_id, data, parent=None):
+        """Send a comm message, and return its outputs, or the ones it sends to the `parent` message."""
         msg = self.kc.session.msg("comm_msg", {"comm_id": comm_id, "data": data})
         self.kc.shell_channel.send(msg)
         output_msgs = []
         while True:
             reply = self.kc.get_iopub_msg(timeout=10)
-            if reply["parent_header"].get("msg_id") != msg["header"]["msg_id"]:
-                continue
-            if reply["msg_type"] == "status" and reply["content"]["execution_state"] == "idle":
-                break
-            if reply["msg_type"] != "status":
+            reply_parent = reply["parent_header"].get("msg_id")
+            if reply_parent == msg["header"]["msg_id"]:
+                if reply["msg_type"] == "status" and reply["content"]["execution_state"] == "idle":
+                    break
+                if reply["msg_type"] != "status" and parent is None:
+                    output_msgs.append(reply)
+            elif reply_parent == parent:
                 output_msgs.append(reply)
         return output_msgs
 
@@ -398,12 +418,16 @@ class XQuickJSTests(jupyter_kernel_test.KernelTests):
         self.assertEqual(state["layout"], "IPY_MODEL_" + opened["LayoutModel"]["comm_id"])
         self.assertEqual(opened["IntSliderModel"]["target_name"], "jupyter.widget")
 
-        data = [msg for msg in output_msgs if msg["msg_type"] == "execute_result"][0]["content"]["data"]
+        data = [msg for msg in output_msgs if msg["msg_type"] == "display_data"][0]["content"]["data"]
         view = data["application/vnd.jupyter.widget-view+json"]
         self.assertEqual(view["model_id"], opened["IntSliderModel"]["comm_id"])
 
-        # The frontend changes the value
-        output_msgs = self.send_comm_msg(view["model_id"], {"method": "update", "state": {"value": 7}, "buffer_paths": []})
+        # The frontend changes the value: the observer prints in its cell
+        output_msgs = self.send_comm_msg(
+            view["model_id"],
+            {"method": "update", "state": {"value": 7}, "buffer_paths": []},
+            parent=reply["parent_header"]["msg_id"],
+        )
         self.assertEqual(strip_ansi(self.streams(output_msgs)), "5 -> 7\n")
         self.assertEqual(self.plain_result("slider.value"), "7")
 
@@ -437,7 +461,7 @@ class XQuickJSTests(jupyter_kernel_test.KernelTests):
 
     def test_widget_closed_by_frontend(self):
         reply, output_msgs = self.execute("const closed = new Jupyter.widgets.IntSlider({ value: 1 }); closed")
-        model_id = [msg for msg in output_msgs if msg["msg_type"] == "execute_result"][0]["content"]["data"][
+        model_id = [msg for msg in output_msgs if msg["msg_type"] == "display_data"][0]["content"]["data"][
             "application/vnd.jupyter.widget-view+json"
         ]["model_id"]
         # A frontend without widget manager closes the comm
@@ -447,7 +471,7 @@ class XQuickJSTests(jupyter_kernel_test.KernelTests):
 
     def test_comm_target(self):
         self.execute(
-            "Jupyter.Comm.registerTarget('echo', (comm, { data }) => {\n"
+            "Jupyter.comm.registerTarget('echo', (comm, data) => {\n"
             "  comm.onMsg = message => comm.send({ echo: message, opened: data });\n"
             "})"
         )
@@ -477,7 +501,20 @@ class XQuickJSTests(jupyter_kernel_test.KernelTests):
     def test_interrupt_interval(self):
         reply = self.interrupt_after("setInterval(() => {}, 10)")
         self.assertEqual(reply["content"]["status"], "error")
+        self.assertEqual(reply["content"]["ename"], "InternalError")
         self.assertEqual(self.plain_result("'alive'"), "'alive'")
+
+    def test_interrupt_await(self):
+        reply = self.interrupt_after("await new Promise(resolve => setTimeout(resolve, 60000))")
+        self.assertEqual(reply["content"]["status"], "error")
+        self.assertEqual(reply["content"]["ename"], "InternalError")
+        self.assertEqual(self.plain_result("'alive'"), "'alive'")
+
+    def test_interrupt_loop_in_timer(self):
+        reply = self.interrupt_after("let turns = 0; setTimeout(() => { while (true) { turns++ } }, 10)")
+        self.assertEqual(reply["content"]["status"], "error")
+        self.assertEqual(reply["content"]["ename"], "InternalError")
+        self.assertEqual(self.plain_result("turns > 0"), "true")
 
 
 if __name__ == "__main__":

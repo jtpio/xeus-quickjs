@@ -66,6 +66,9 @@ namespace xquickjs
                         xeus::buffer_sequence buffers);
         void register_comm_target(const std::string& target_name);
 
+        // Changes the parent of the next outputs.
+        void set_parent_header(nl::json header);
+
     private:
 
         void configure_impl() override;
@@ -117,7 +120,10 @@ namespace xquickjs
         // requests that evaluate user code but must not block the kernel.
         nl::json call_with_deadline(const char* method, int argc, JSValue* argv, const nl::json& fallback);
 
-        nl::json evaluate_user_expressions(const nl::json& user_expressions);
+        // Calls a method of the JavaScript side of the kernel which runs
+        // user code, like a cell or a comm handler, then its timers and
+        // promises. Frees the arguments. Returns the reply of a cell.
+        nl::json handle_request(const char* method, int argc, JSValue* argv);
 
         void add_comm(std::unique_ptr<xeus::xcomm> comm);
         void handle_comm_message(const std::string& comm_id, const xeus::xmessage& message, bool close);

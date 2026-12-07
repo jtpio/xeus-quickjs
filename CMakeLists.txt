@@ -182,8 +182,7 @@ set(XEUS_QUICKJS_MAIN_EMSCRIPTEN_SRC
 # The JavaScript side of the kernel is embedded in the library
 set(XEUS_QUICKJS_JS_SOURCES
     "runtime_js=${CMAKE_CURRENT_SOURCE_DIR}/src/js/runtime.js"
-    "widgets_js=${CMAKE_CURRENT_SOURCE_DIR}/src/js/widgets.js"
-    "acorn_js=${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/acorn/acorn.js"
+    "shared_runtime_js=${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/javascript-kernel-runtime/javascript-kernel-runtime.umd.min.js"
 )
 set(XEUS_QUICKJS_GENERATED_DIR ${CMAKE_CURRENT_BINARY_DIR}/generated)
 set(XEUS_QUICKJS_JS_HEADER ${XEUS_QUICKJS_GENERATED_DIR}/xjs_sources.hpp)
@@ -196,8 +195,7 @@ add_custom_command(
             -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/xeus-quickjs-embed.cmake
     DEPENDS
         ${CMAKE_CURRENT_SOURCE_DIR}/src/js/runtime.js
-        ${CMAKE_CURRENT_SOURCE_DIR}/src/js/widgets.js
-        ${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/acorn/acorn.js
+        ${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/javascript-kernel-runtime/javascript-kernel-runtime.umd.min.js
         ${CMAKE_CURRENT_SOURCE_DIR}/cmake/xeus-quickjs-embed.cmake
     COMMENT "Embedding the JavaScript sources of xeus-quickjs"
     VERBATIM
