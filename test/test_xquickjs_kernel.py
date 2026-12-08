@@ -324,6 +324,12 @@ class XQuickJSTests(jupyter_kernel_test.KernelTests):
         self.assertEqual(output_msgs[1]["content"]["transient"], {"display_id": "counter"})
         self.assertEqual(output_msgs[1]["content"]["data"]["text/html"], "<b>1</b>")
 
+    def test_display_charts(self):
+        reply, output_msgs = self.execute("display.vegalite({ mark: 'bar' });\ndisplay.mermaid`graph LR; A-->B`;")
+        data = [msg["content"]["data"] for msg in output_msgs]
+        self.assertEqual(data[0]["application/vnd.vegalite.v5+json"], {"mark": "bar"})
+        self.assertEqual(data[1]["text/vnd.mermaid"], "graph LR; A-->B")
+
     # Introspection
 
     def test_complete_types(self):
@@ -458,6 +464,50 @@ class XQuickJSTests(jupyter_kernel_test.KernelTests):
         self.assertEqual(output_msgs[0]["content"]["data"]["state"], {"msg_id": click_id})
         self.assertEqual(output_msgs[1]["content"]["text"], "clicked\n")
         self.assertEqual(output_msgs[2]["content"]["data"]["state"], {"msg_id": ""})
+
+    def test_widget_interact(self):
+        reply, output_msgs = self.execute(
+            "const controls = Jupyter.widgets.interact(({ n }) => console.log(`n = ${n}`), { n: [0, 10] });\n"
+            "controls"
+        )
+        self.assertEqual(self.streams(output_msgs), "n = 5\n")
+        slider_id = [
+            msg["content"]["comm_id"]
+            for msg in output_msgs
+            if msg["msg_type"] == "comm_open" and msg["content"]["data"]["state"]["_model_name"] == "IntSliderModel"
+        ][0]
+        # The frontend moves the slider: the function runs again
+        output_msgs = self.send_comm_msg(slider_id, {"method": "update", "state": {"value": 8}, "buffer_paths": []})
+        self.assertEqual(self.streams(output_msgs), "n = 8\n")
+
+    def test_widget_changed(self):
+        reply, output_msgs = self.execute(
+            "const picker = new Jupyter.widgets.IntSlider();\n"
+            "(async () => console.log('Next:', await picker.changed()))();\n"
+            "picker"
+        )
+        self.assertEqual(reply["content"]["status"], "ok")
+        model_id = [msg for msg in output_msgs if msg["msg_type"] == "display_data"][0]["content"]["data"][
+            "application/vnd.jupyter.widget-view+json"
+        ]["model_id"]
+        # The async function runs on after the cell, and prints in it
+        output_msgs = self.send_comm_msg(
+            model_id,
+            {"method": "update", "state": {"value": 3}, "buffer_paths": []},
+            parent=reply["parent_header"]["msg_id"],
+        )
+        self.assertEqual(strip_ansi(self.streams(output_msgs)), "Next: 3\n")
+
+    def test_widget_dlink(self):
+        result = self.plain_result(
+            "const { IntSlider, IntText, dlink } = Jupyter.widgets;\n"
+            "const source = new IntSlider({ value: 2 });\n"
+            "const target = new IntText();\n"
+            "dlink([source, 'value'], [target, 'value'], value => value * 10);\n"
+            "source.value = 4;\n"
+            "target.value"
+        )
+        self.assertEqual(result, "40")
 
     def test_widget_closed_by_frontend(self):
         reply, output_msgs = self.execute("const closed = new Jupyter.widgets.IntSlider({ value: 1 }); closed")

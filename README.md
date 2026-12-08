@@ -26,11 +26,12 @@ https://github.com/user-attachments/assets/1baf37bb-121d-4731-875b-766d18476421
 - Errors with the line of code which raised them, and hints for the common mistakes
 - Promises, timers and async generators
 - Rich display of HTML, Markdown, LaTeX, SVG, images and JSON, and objects with their own representation
+- Vega-Lite and Vega charts, and Mermaid diagrams
 - Code completion and inspection, with the JSDoc comments and links to MDN
 - User input with `prompt`
 - Interruption of endless loops and timers
 - ES modules, and the `std` and `os` modules of QuickJS
-- Jupyter widgets and comms
+- Jupyter widgets, with `interact`, and comms
 - JupyterLite, with the kernel compiled to WebAssembly
 
 ## Installation

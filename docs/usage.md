@@ -87,6 +87,25 @@ progress.update('<b>100%</b>');
 
 `clearOutput()` clears the outputs of the cell, `clearOutput(true)` waits for the next output to do it.
 
+## Charts and diagrams
+
+`display.vegalite` shows a [Vega-Lite](https://vega.github.io/vega-lite/) chart, `display.vega` a [Vega](https://vega.github.io/vega/) chart, and `display.mermaid` a [Mermaid](https://mermaid.js.org/) diagram. The kernel only sends their specification, and JupyterLab renders them: there is no library to import.
+
+```javascript
+display.vegalite({
+  data: { values: [{ month: 'Jan', amount: 28 }, { month: 'Feb', amount: 55 }, { month: 'Mar', amount: 43 }] },
+  mark: 'bar',
+  encoding: {
+    x: { field: 'month', type: 'nominal', sort: null },
+    y: { field: 'amount', type: 'quantitative' }
+  }
+});
+
+display.mermaid`graph LR; Fetch-->Parse-->Chart`;
+```
+
+A cell whose result is a specification with the `$schema` of Vega-Lite or Vega is shown as a chart too.
+
 ## Code completion and inspection
 
 Press `Tab` to complete the names of the variables and keywords, and the properties of the objects, with their kind (function, class, instance, property). The own properties of an object come first, then the ones of its class and of its prototypes. The calls are never evaluated for the completion.
@@ -148,7 +167,31 @@ slider.observe(({ new: value }) => {
 new HBox({ children: [slider, square] })
 ```
 
-See the [reference](reference.md#widgets) for the list of widgets.
+`interact` makes the controls of a function, like in ipywidgets: a widget for each of its parameters, and the outputs of the function under them. As JavaScript has no keyword arguments, the function gets the values in one object, by name.
+
+```javascript
+const { interact } = Jupyter.widgets;
+
+interact(({ r, color }) => `A ${color} circle of radius ${r}`, { r: [5, 100], color: ['red', 'green', 'blue'] })
+```
+
+`widget.changed()` returns a promise of the next value of a widget, `widget.changes()` an async iterator of its next values, and `button.clicked()` a promise of the next click. The kernel handles the messages of the widgets between the cells: use them in an async function which the cell does not await, so it runs on after the cell.
+
+```javascript
+const { Button, IntSlider } = Jupyter.widgets;
+
+const slider = new IntSlider({ description: 'Pick' });
+const done = new Button({ description: 'Done' });
+display(slider);
+display(done);
+
+(async () => {
+  await done.clicked();
+  console.log(`You picked ${slider.value}`);
+})();
+```
+
+See the [reference](reference.md#widgets) for the list of widgets and functions.
 
 ## Code consoles
 
